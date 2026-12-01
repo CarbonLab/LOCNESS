@@ -20,8 +20,9 @@
 %   Outputs stored in data.ESPER (workspace).
 
 %% Load data
-load('data/data.mat');
+load('data/2507020902_esper.mat');
 ESPER = data.ESPER ;
+data.ESPER.ph_adjusted = data.ESPER.ph_corrected ;
 %% run lagFromRobert to lag
 data.ESPER = ESPER;
 %% Interpolate CTD s,t onto pH depth grid; compute GSW density
@@ -528,6 +529,16 @@ for d = 1:ndepths
 end
 legend('\DeltapH raw', '\DeltapH S-norm', 'Location', 'best')
 saveas(fig_delta, 'SN209_deltapH_sal_normalized.png');
+
+%% mean anomalies
+nanmean(pH_depth(:,id) - ESPER_depth(:,id))
+nanstd(pH_depth(:,id) - ESPER_depth(:,id))
+
+nanmean(pH_iso{d}    - ESPER_iso{d})
+nanstd(pH_iso{d}    - ESPER_iso{d})
+
+nanmean(pH_norm{d}    - ESPER_norm{d})
+nanstd(pH_norm{d}    - ESPER_norm{d})
 %% Use the plots from above to choose how to find the drifts in pH
 
 
@@ -747,14 +758,6 @@ for s = 1:n_segs
         seg_params(s).offset, seg_params(s).drift);
 end
 
-% Apply per-profile correction to each raw ascending profile
-ph_corrected = cell(n_prof, 1);
-for ii = 1:n_prof
-    asc = data.ph.phase{ii} == 0;
-    tmp = data.ph.ph{ii};
-    tmp(asc) = tmp(asc) - correction(ii);
-    ph_corrected{ii} = tmp;
-end
 
 %% Post-correction reference scalar
 % The correction is a per-profile scalar, so the corrected reference is
@@ -841,7 +844,10 @@ legend('Location', 'best');
 grid on;
 
 linkaxes([ax1 ax2 ax3 ax4], 'x');
-
+set(ax1, 'FontSize', 16);
+set(ax2, 'FontSize', 16);
+set(ax3, 'FontSize', 16);
+set(ax4, 'FontSize', 16);
 %% Store results in data.ESPER
 data.ESPER.pH_meas_ref   = ph_meas_ref;    % per-profile mean pH at ref depth
 data.ESPER.pH_ESPER_ref  = ph_esper_ref;   % per-profile mean ESPER pH at ref depth
@@ -853,3 +859,33 @@ data.ESPER.cp_divenum    = cp_dn;
 data.ESPER.BIC_vals      = BIC_val;
 
 fprintf('\nResults stored in data.ESPER  (workspace)\n');
+
+%% apply correction to full profile, scaled by temp following BGC argo
+% --- Inputs required for the profile ---
+% raw_pH: Vector of PH_IN_SITU_TOTAL values
+% temp: Vector of in-situ temperature (TEMP) in degrees C
+% temp_ref_depth: The absolute temperature (TEMPQCdepth) at the chosen reference depth (Celsius)
+% correction_modeled: The modeled CORRECTION value for this cycle/node (dimensionless)
+% gain: The GAIN factor (typically = 1 for most pH sensors) [1]
+
+for i = 1:length(seg_params.node)
+    correction = seg_params(i).offset + seg_params(i).drift .* (t_days(i)-t_days(i-1))./365 ;
+end
+
+% 1. Calculate the Temperature Correction (TCOR) factor for each sample [1, 3]
+% TCOR = (TEMPQCdepth + 273.15) / (TEMP + 273.15)
+tcor = (temp_ref_depth + 273.15) ./ (temp + 273.15);
+
+% 2. Apply the adjustment to yield the corrected profile [1, 2]
+% PH_IN_SITU_TOTAL_ADJUSTED = (raw_pH - CORRECTION * TCOR) / GAIN
+pH_adjusted = (raw_pH - (correction_modeled .* tcor)) ./ gain;
+
+
+% Apply per-profile correction to each raw ascending profile
+ph_corrected = cell(n_prof, 1);
+for ii = 1:n_prof
+    asc = data.ph.phase{ii} == 0;
+    tmp = data.ph.ph{ii};
+    tmp(asc) = tmp(asc) - correction(ii);
+    ph_corrected{ii} = tmp;
+end

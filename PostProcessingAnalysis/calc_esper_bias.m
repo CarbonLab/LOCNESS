@@ -11,7 +11,7 @@ CTD.ESPER_PH = ESP.pH;
 %% Calc Spec pH Insitu
 trex = CO2SYSv3(CTD.TA, CTD.Spec_pH, 1, 3, CTD.CTDSAL, 25, CTD.CTDTEMP_ITS90, 0, CTD.CTDPRES, CTD.Silicate, CTD.Phoshpate, 0, 0, 1, 10, 1, 2, 2);
 trex = standardizeMissing(trex,-999);
-CTD.Spec_pH_insitu = trex(:,20);
+CTD.Spec_pH_insitu = trex(:,21);
 %% Calc difference
 CTD.SPEC_ESPER_DIFFERENCE = CTD.Spec_pH_insitu - CTD.ESPER_PH;
 %% BIAS Calc
