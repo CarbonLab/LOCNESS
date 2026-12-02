@@ -85,7 +85,7 @@ figure(5); clf
 pl = {'sp209','sp210','LRAUV'};
 for k = 1:3
     p = P.(pl{k}); f = p.t > datenum(2025,8,14) & p.z <= ZMAX_FIT;
-    subplot(1,3,k); scatter(p.rho(f), p.DIC(f), 6, p.t(f)-T0, 'filled'); grid on
+    subplot(1,3,k); scatter(p.rho(f), p.DIC(f), 56, p.t(f)-T0, 'filled'); grid on
     title(pl{k}); xlabel('Rhodamine [ppb]'); if k==1, ylabel('DIC [\mumol kg^{-1}], 0-15 m'); end
     caxis([0.5 5])
 end

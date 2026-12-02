@@ -4,7 +4,7 @@ function T = read_lrauv_polaris(csv_file)
 %   T = READ_LRAUV_POLARIS(CSV_FILE) reads whatever columns the CSV's own
 %   header row actually declares, rather than hardcoding a fixed 30-column
 %   layout as this function used to. That hardcoded layout is why this
-%   broke on lrauv_corrected_20260820.csv: confirmed directly by diffing
+%   broke on lrauv_corrected_20261201.csv: confirmed directly by diffing
 %   its header row against polaris_lev1._20260316.csv's, the "corrected"
 %   export has a different column count (33 vs 30), a different column
 %   order, several renamed fields (temp->t, sal->s, sig0->sigma0,

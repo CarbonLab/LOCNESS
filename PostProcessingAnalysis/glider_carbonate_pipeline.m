@@ -485,6 +485,7 @@ plot(1:n_prof, OmegaAr_surf, 'o', 'DisplayName', 'surf');
 plot(1:n_prof, OmegaAr_deep, 'o', 'DisplayName', 'deep');
 yline(1, 'k:', 'HandleVisibility', 'off');
 ylabel('\Omega_{Ar}'); xlabel('Dive number'); grid on
+save_pipeline_fig(gcf, 'carbonate_surf_deep', mission)
 
 %% ── Patch diagnostic figure: rhodamine + TA_patch vs TA background ───────
 figure('Position', [60 60 1200 700]);
@@ -495,7 +496,7 @@ nexttile; hold on
 plot(1:n_prof, rho_surf, 'o', 'DisplayName', 'surf');
 plot(1:n_prof, rho_deep, 'o', 'DisplayName', 'deep');
 ylabel('rhodamine (lag-corr.)'); grid on; legend('Location', 'best')
-title('Not yet validated against bottle Rhodamine units -- see ASSUMPTION 2', 'FontSize', 11)
+title('data.opt.fl (lag-corrected and calibrated in *\_LocNESS.mat; README 20 Aug 2026)', 'FontSize', 11)
 
 nexttile; hold on
 plot(1:n_prof, TA_surf,       'o', 'DisplayName', 'surf, background')
@@ -506,6 +507,7 @@ nexttile; hold on
 plot(1:n_prof, TA_deep,       'o', 'DisplayName', 'deep, background')
 plot(1:n_prof, TA_patch_deep, 'o', 'DisplayName', 'deep, patch-aware')
 ylabel('TA (deep)'); xlabel('Dive number'); grid on; legend('Location', 'best')
+save_pipeline_fig(gcf, 'patch_TA_diagnostic', mission)
 
 fprintf('\nDone. \n');
 

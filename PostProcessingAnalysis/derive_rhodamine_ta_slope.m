@@ -1,193 +1,230 @@
-%% derive_rhodamine_ta_slope.m — TA-vs-rhodamine ratio from underway data
+%% derive_rhodamine_ta_slope.m — TA-vs-rhodamine ratio from underway and/or AUV data
 %
-%  Replicates the two-step empirical patch-TA method already prototyped in
-%  underwaySignal.m:
-%    1. Estimate a constant background DIC from OUTSIDE-patch underway
-%       samples (LIAR TA from S/O2/T, + measured pH -> DIC via CO2SYSv3 --
-%       same machinery as estimate_carbonate_chemistry.m /
-%       bottle_calibration_check.m).
-%    2. Invert CO2SYSv3(DIC_background, pH_measured) -> "implied TA" at
-%       EVERY underway point (PAR1TYPE=2 DIC, PAR2TYPE=3 pH). Any TA
-%       excursion above background, at constant assumed DIC, shows up as
-%       a change in this implied TA.
-%    3. Regress implied TA against rho_shifted (see ASSUMPTION 2) to get
-%       the ratio: slope = d(TA)/d(rhodamine) [umol/kg per rhodamine unit].
+%  Implied-TA method (from underwaySignal.m), applied to each data source:
+%    1. Background DIC: LIAR TA (S/O2/T, + bottle bias) and measured pH in
+%       OUTSIDE-PATCH water -> CO2SYSv3 -> median DIC.
+%    2. Implied TA at every point = CO2SYSv3(DIC_background, measured pH).
+%    3. Regress implied TA on rhodamine -> slope [umol/kg per ppb].
 %
-%  Differences from underwaySignal.m's prototype:
-%    - Background DIC comes from an OUTSIDE-PATCH MASK spanning the whole
-%      record (rho_shifted <= RHOD_OUTSIDE_PATCH), not one hardcoded
-%      3-hour window on 13 Aug 2025 -- more robust if the deployment spans
-%      multiple patch-release events or runs longer than that one date.
-%    - Fits ONE overall slope across the whole record. If different
-%      release events used different NaOH/rhodamine concentrations, a
-%      single global slope averages over that -- flagged, not solved (no
-%      release-event metadata available to split on here).
+%  Sources: 'underway' (ship), 'sp209', 'sp210', 'LRAUV'. All requested
+%  sources are fit and stored in slope_table; SLOPE_SOURCE picks which one
+%  becomes rho_ta_slope (the value glider_carbonate_pipeline.m uses).
 %
-%  Output: saves rho_ta_slope, rho_ta_intercept, DIC_background, r2 to
-%  data/rhodamine_ta_slope.mat -- loaded by glider_carbonate_pipeline.m to
-%  build the patch-aware TA_patch = TA_LIAR + rho_ta_slope * rhodamine.
+%  ASSUMPTIONS (shared by all sources unless noted):
+%   A1. Constant DIC. Any pH change relative to background is attributed to
+%       added TA at fixed DIC. CO2 uptake raises DIC in the patch, so implied
+%       TA is biased LOW as uptake proceeds; the AUV fit window is therefore
+%       limited to AUV_WINDOW_D days after the release start.
+%   A2. One background DIC per source (median of outside-patch points). This
+%       absorbs each platform's absolute pH offset, but natural DIC/pH
+%       variability (diel, tidal heave, water masses) becomes scatter in
+%       implied TA, which dominates at the low rhodamine values AUVs saw.
+%   A3. Underway: outside-patch = rho_shifted <= 1 ppb, whole record, as before.
+%       AUVs: outside-patch = rhodamine < AUV_OUTSIDE ppb; points restricted
+%       to depth <= AUV_ZMAX m (patch layer), post-release window only.
+%   A4. AUV rhodamine and pH are taken as stored: gliders use data.opt.fl and
+%       data.ph.pH_corrected from *_LocNESS.mat (18 s pH / 10 s SRF lags and
+%       Amanda's calibration already applied; README 20 Aug 2026), ascent
+%       only, with opt.fl interpolated onto data.ph.time (no shift, no
+%       extrapolation). LRAUV uses rhodamine_adjusted and ph_adjusted from
+%       lrauv_corrpH_27Oct26.mat.
+%   A5. Glider O2 for LIAR: data.dox.oxumolkg interpolated onto data.ph.time.
+%       LRAUV O2: oxumolkg_corr (corrected to sp209).
+%   A6. Nutrients from the bottle depth fit (glider_carbonate_pipeline.m);
+%       underway at depth 0.
+%   A7. 95% CI from a cluster bootstrap by hour (resampling hours, not points,
+%       because consecutive samples are not independent).
 %
-%  ASSUMPTIONS:
-%   1. RHOD_OUTSIDE_PATCH = 1, matching compare_surfdeep_carbonate.m's
-%      current value (bottle_calibration_check.m used 0.14 -- the more
-%      recently edited script's convention is used here).
-%   2. rho_shifted (NOT rho_ppb) is used throughout, per instruction --
-%      this is the lag-corrected rhodamine field already computed and
-%      saved inside underwayData.mat (see underwaySignal.m's
-%      lagDetection.m-derived optimal_lag = -4 samples / -8 seconds, pH
-%      vs. rhodamine plumbing offset). Not re-derived here, only reused.
-%   3. Background TA (for the DIC-estimate step) comes from LIAR using
-%      S/O2/T, same call signature used in bottle_calibration_check.m /
-%      glider_carbonate_pipeline.m ([sal, doxy, temp], [1,6,7]).
-%   4. Nutrients use the same depth-fit as glider_carbonate_pipeline.m,
-%      evaluated at depth=0 (underway intake, no recorded depth) --
-%      consistent with, but not identical to, the UW_INTAKE_DEPTH=2m used
-%      for the pCO2 comparison in compare_surfdeep_carbonate.m. The
-%      difference (0 vs 2 m) has a negligible effect on TA/DIC at these
-%      nutrient concentrations.
-%
+%  Output: data/rhodamine_ta_slope.mat with
+%    rho_ta_slope, rho_ta_intercept, DIC_background, r2, n_fit  (selected source;
+%       same variable names as before, so glider_carbonate_pipeline.m is unchanged)
+%    slope_source, slope_table (all sources), fitdata (points for plotting)
+%  Figure: figures/pipeline/all/all_rho_ta_slope_comparison.png
 % =========================================================================
 
 GDRIVE_DATA = '/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/My Drive/LOCNESS/data';
-uw_file = fullfile(GDRIVE_DATA, 'underwayData.mat');
 
-RHOD_OUTSIDE_PATCH = 1;   % see ASSUMPTION 1
+% ---- options ---------------------------------------------------------------
+if ~exist('SLOPE_SOURCE', 'var'), SLOPE_SOURCE = 'underway'; end   % which fit becomes rho_ta_slope
+SOURCES        = {'underway', 'sp209', 'sp210', 'LRAUV'};          % which to fit
+RHOD_OUTSIDE_PATCH = 1;      % ppb, underway outside-patch threshold (A3)
+AUV_OUTSIDE    = 0.3;        % ppb, AUV outside-patch threshold (A3)
+AUV_ZMAX       = 15;         % m (A3)
+AUV_WINDOW_D   = 5;          % days after release start (A1)
+T0             = datenum(2025, 8, 13, 13, 13, 0);   % release start, UTC
+BIAS_LIAR      = 4.3730;     % umol/kg, LIAR vs bottle TA (Table 2.4a)
+N_BOOT         = 500;
+BOTTLE_REF     = [5.14 0.25];   % bottle TA vs CTD rhodamine, rho > 0.5 ppb, 13-16 Aug (Oct 2026 reanalysis)
 
-% Nutrient depth-fit -- same coefficients as glider_carbonate_pipeline.m /
-% compare_surfdeep_carbonate.m (see ASSUMPTION 4).
-SILICATE_A   = 22.2876;   PHOSPHATE_A   = 1.5289;
-SILICATE_TAU = 169.08;    PHOSPHATE_TAU = 83.57;
-nutrient_fit = @(a, tau, depth) a * (1 - exp(-depth / tau));
+SILICATE_A = 22.2876; PHOSPHATE_A = 1.5289; SILICATE_TAU = 169.08; PHOSPHATE_TAU = 83.57;
+nut = @(a, tau, z) a * (1 - exp(-z / tau));
+co2opts = {0, 0, 1, 10, 1, 2, 2};   % NH4, H2S, pH scale, K1K2 (LDK00), KSO4, KF, boron
 
-%% ── Load underway data ────────────────────────────────────────────────
-fprintf('Loading %s ...\n', uw_file);
-tmpUW = load(uw_file);
-UW = tmpUW.data;
+if exist('LIAR', 'file') ~= 2,     error('LIAR not found on path (LIARv2).'); end
+if exist('CO2SYSv3', 'file') ~= 2, error('CO2SYSv3 not found on path.'); end
 
-UW.ph_corrected(UW.ph_flag ~= 2)       = NaN;
-UW.salinity(UW.salinity_flag ~= 2)     = NaN;
-UW.temperature(UW.temperature_flag ~= 2) = NaN;
+rows = cell(0, 9); fitdata = struct();
+for s = 1:numel(SOURCES)
+    src = SOURCES{s};
+    fprintf('\n--- %s ---\n', src);
+    switch src
+        case 'underway'
+            tmp = load(fullfile(GDRIVE_DATA, 'underwayData.mat')); UW = tmp.data;
+            UW.ph_corrected(UW.ph_flag ~= 2) = NaN;
+            UW.salinity(UW.salinity_flag ~= 2) = NaN;
+            UW.temperature(UW.temperature_flag ~= 2) = NaN;
+            d = struct('lat', UW.latitude(:), 'lon', UW.longitude(:), 'z', zeros(numel(UW.rho_shifted), 1), ...
+                       'S', UW.salinity(:), 'T', UW.temperature(:), 'O2', UW.oxygen_umol_kg(:), ...
+                       'pH', UW.ph_corrected(:), 'rho', UW.rho_shifted(:), 't', UW.dn(:));
+            use = true(size(d.rho));                         % whole record, as before
+            outside = d.rho <= RHOD_OUTSIDE_PATCH;
+        case {'sp209', 'sp210'}
+            mis = struct('sp209', '2507020902', 'sp210', '2508021001');
+            d = loadGlider(fullfile(GDRIVE_DATA, [mis.(src) '_LocNESS.mat']));
+            use = d.t >= T0 & d.t <= T0 + AUV_WINDOW_D & d.z <= AUV_ZMAX;
+            outside = d.rho < AUV_OUTSIDE;
+        case 'LRAUV'
+            tmp = load(fullfile(GDRIVE_DATA, 'lrauv_corrpH_27Oct26.mat')); L = tmp.lrauv_raw;
+            d = struct('lat', L.lat, 'lon', L.lon, 'z', L.depth, 'S', L.s, 'T', L.t, 'O2', L.oxumolkg_corr, ...
+                       'pH', L.ph_adjusted, 'rho', L.rhodamine_adjusted, 't', L.dn);
+            use = d.t >= T0 & d.t <= T0 + AUV_WINDOW_D & d.z <= AUV_ZMAX;
+            outside = d.rho < AUV_OUTSIDE;
+    end
+    ok = use & isfinite(d.pH) & isfinite(d.S) & isfinite(d.T) & isfinite(d.rho);
 
-n = numel(UW.rho_shifted);
-lat  = UW.latitude(:);   lon  = UW.longitude(:);
-sal  = UW.salinity(:);   temp = UW.temperature(:);
-doxy = UW.oxygen_umol_kg(:);
-ph   = UW.ph_corrected(:);
-rho  = UW.rho_shifted(:);          % ASSUMPTION 2 -- lag-corrected, NOT rho_ppb
-depth = zeros(n, 1);                % underway intake, nominal surface
+    % 1. background DIC from LIAR TA + measured pH, outside-patch points
+    bg = ok & outside & isfinite(d.O2);
+    TA_L = LIAR([d.lon(bg) d.lat(bg) d.z(bg)], [d.S(bg) d.O2(bg) d.T(bg)], [1 6 7]) + BIAS_LIAR;
+    [A, H] = CO2SYSv3(TA_L, d.pH(bg), 1, 3, d.S(bg), d.T(bg), d.T(bg), d.z(bg), d.z(bg), ...
+        nut(SILICATE_A, SILICATE_TAU, d.z(bg)), nut(PHOSPHATE_A, PHOSPHATE_TAU, d.z(bg)), co2opts{:});
+    A(A == -999) = NaN;
+    DICbg = median(A(:, get_co2sys_col(H, {'TCO2', 'DIC'})), 'omitmissing');
 
-fprintf('Loaded %d underway rows\n', n);
+    % 2. implied TA at fixed DIC
+    [A, H] = CO2SYSv3(DICbg * ones(sum(ok), 1), d.pH(ok), 2, 3, d.S(ok), d.T(ok), d.T(ok), d.z(ok), d.z(ok), ...
+        nut(SILICATE_A, SILICATE_TAU, d.z(ok)), nut(PHOSPHATE_A, PHOSPHATE_TAU, d.z(ok)), co2opts{:});
+    A(A == -999) = NaN;
+    TAi = A(:, get_co2sys_col(H, {'TAlk', 'TA'}));
+    x = d.rho(ok); t = d.t(ok);
+    f = isfinite(TAi) & isfinite(x); x = x(f); y = TAi(f); t = t(f);
 
-%% ── Background TA via LIAR ────────────────────────────────────────────
-if exist('LIAR', 'file') ~= 2
-    error('LIAR not found on path -- required (LIARv2).');
-end
-coords = [lon, lat, depth];
-has_o2 = sum(~isnan(doxy)) > 0.5 * n;
-if has_o2
-    fprintf('Running LIAR (with O2)...\n');
-    [TA_LIAR, ~] = LIAR(coords, [sal, doxy, temp], [1, 6, 7]);
-else
-    fprintf('Running LIAR (no O2, S/T only)...\n');
-    [TA_LIAR, ~] = LIAR(coords, [sal, temp], [1, 7]);
-end
-bias_LIAR = 4.3730;
-
-TA_LIAR = TA_LIAR + bias_LIAR ;
-fprintf('Applied BIAS of %f to LIAR\n', bias_LIAR);
-
-%% ── Background DIC estimate (outside-patch mask, whole record) ──────────
-outside = rho <= RHOD_OUTSIDE_PATCH;
-valid_bg = outside & isfinite(TA_LIAR) & isfinite(ph) & isfinite(sal) & isfinite(temp);
-fprintf('Background (outside-patch, rho_shifted <= %.2f) samples: %d / %d\n', ...
-        RHOD_OUTSIDE_PATCH, sum(valid_bg), n);
-
-if sum(valid_bg) < 10
-    error('Fewer than 10 outside-patch samples with valid TA/pH/S/T -- check QC flags and RHOD_OUTSIDE_PATCH.');
-end
-
-if exist('CO2SYSv3', 'file') ~= 2
-    error('CO2SYSv3 not found on path -- required.');
-end
-
-si_bg  = nutrient_fit(SILICATE_A,  SILICATE_TAU,  depth(valid_bg));
-po4_bg = nutrient_fit(PHOSPHATE_A, PHOSPHATE_TAU, depth(valid_bg));
-
-[DATA_bg, headers_bg, ~] = CO2SYSv3(TA_LIAR(valid_bg), ph(valid_bg), 1, 3, ...
-    sal(valid_bg), temp(valid_bg), temp(valid_bg), depth(valid_bg), depth(valid_bg), ...
-    si_bg, po4_bg, 0, 0, 1, 10, 1, 2, 2);
-DATA_bg(DATA_bg == -999) = NaN;
-DIC_background = median(DATA_bg(:, get_co2sys_col(headers_bg, {'TCO2', 'DIC'})), 'omitmissing');
-fprintf('Background DIC estimate (median, outside-patch): %.2f umol/kg\n', DIC_background);
-
-%% ── Implied TA at every point (DIC_background held constant + measured pH) ──
-valid_all = isfinite(ph) & isfinite(sal) & isfinite(temp) & isfinite(rho);
-n_all = sum(valid_all);
-fprintf('Computing implied TA for %d points with valid pH/S/T/rhodamine...\n', n_all);
-
-DIC_const = DIC_background * ones(n_all, 1);
-si_all  = nutrient_fit(SILICATE_A,  SILICATE_TAU,  depth(valid_all));
-po4_all = nutrient_fit(PHOSPHATE_A, PHOSPHATE_TAU, depth(valid_all));
-
-[DATA_imp, headers_imp, ~] = CO2SYSv3(DIC_const, ph(valid_all), 2, 3, ...
-    sal(valid_all), temp(valid_all), temp(valid_all), depth(valid_all), depth(valid_all), ...
-    si_all, po4_all, 0, 0, 1, 10, 1, 2, 2);
-DATA_imp(DATA_imp == -999) = NaN;
-TA_implied = DATA_imp(:, get_co2sys_col(headers_imp, {'TAlk', 'TA'}));
-
-%% ── Regress implied TA vs rho_shifted ─────────────────────────────────
-rho_valid = rho(valid_all);
-fit_mask = isfinite(TA_implied) & isfinite(rho_valid);
-n_fit = sum(fit_mask);
-if n_fit < 10
-    error('Fewer than 10 points available for the TA-vs-rhodamine regression.');
+    % 3. fit + cluster bootstrap by hour
+    p = polyfit(x, y, 1);
+    r2 = 1 - sum((y - polyval(p, x)).^2) / sum((y - mean(y)).^2);
+    hr = floor(t * 24); [~, ~, g] = unique(hr); G = max(g);
+    idxByHr = accumarray(g, (1:numel(g))', [], @(v) {v});
+    bs = nan(N_BOOT, 1); rng(1);
+    for b = 1:N_BOOT
+        ii = vertcat(idxByHr{randi(G, G, 1)});
+        pb = polyfit(x(ii), y(ii), 1); bs(b) = pb(1);
+    end
+    ci = prctile(bs, [2.5 97.5]);
+    fprintf('DIC_bg = %.1f | slope = %.3f [%.3f, %.3f] | R2 = %.3f | n = %d (%d > 0.3 ppb)\n', ...
+            DICbg, p(1), ci(1), ci(2), r2, numel(x), sum(x > 0.3));
+    rows(end+1, :) = {src, p(1), ci(1), ci(2), p(2), r2, numel(x), sum(x > 0.3), DICbg}; %#ok<SAGROW>
+    fitdata.(src) = struct('rho', x, 'TA_implied', y, 't', t, 'p', p);
 end
 
-p = polyfit(rho_valid(fit_mask), TA_implied(fit_mask), 1);
-rho_ta_slope     = p(1);
-rho_ta_intercept = p(2);
+slope_table = cell2table(rows, 'VariableNames', {'source', 'slope', 'ci_lo', 'ci_hi', ...
+    'intercept', 'r2', 'n_fit', 'n_rho_gt_0p3', 'DIC_background'});
+disp(slope_table)
 
-yfit    = polyval(p, rho_valid(fit_mask));
-ss_res  = sum((TA_implied(fit_mask) - yfit).^2);
-ss_tot  = sum((TA_implied(fit_mask) - mean(TA_implied(fit_mask))).^2);
-r2      = 1 - ss_res / ss_tot;
+% ---- selected source -> variables used downstream --------------------------
+k = find(strcmp(slope_table.source, SLOPE_SOURCE), 1);
+if isempty(k), error('SLOPE_SOURCE ''%s'' was not among SOURCES.', SLOPE_SOURCE); end
+rho_ta_slope = slope_table.slope(k); rho_ta_intercept = slope_table.intercept(k);
+DIC_background = slope_table.DIC_background(k); r2 = slope_table.r2(k); n_fit = slope_table.n_fit(k);
+slope_source = SLOPE_SOURCE;
+fprintf('\nrho_ta_slope = %.4f from %s\n', rho_ta_slope, slope_source);
 
-fprintf('\n--- TA-rhodamine ratio ---\n');
-fprintf('slope     = %.4f  umol/kg per rhodamine unit\n', rho_ta_slope);
-fprintf('intercept = %.2f  umol/kg\n', rho_ta_intercept);
-fprintf('R2        = %.4f  (n=%d)\n', r2, n_fit);
-
-%% ── Diagnostic figure ──────────────────────────────────────────────────
-figure('Position', [80 80 700 550]); hold on
-scatter(rho_valid(fit_mask), TA_implied(fit_mask), 15, 'filled', 'MarkerFaceAlpha', 0.35)
-xfit = linspace(min(rho_valid(fit_mask)), max(rho_valid(fit_mask)), 100);
-plot(xfit, polyval(p, xfit), 'k-', 'LineWidth', 2)
-xlabel('Rhodamine, lag-corrected (rho\_shifted)'); ylabel('Implied TA [\mumol kg^{-1}]')
-title(sprintf('TA-rhodamine ratio: slope=%.3f, intercept=%.1f, R^2=%.3f, n=%d', ...
-              rho_ta_slope, rho_ta_intercept, r2, n_fit))
-grid on
-
-%% ── Save ────────────────────────────────────────────────────────────────
 outfile = fullfile(GDRIVE_DATA, 'rhodamine_ta_slope.mat');
-save(outfile, 'rho_ta_slope', 'rho_ta_intercept', 'DIC_background', 'r2', 'n_fit');
-fprintf('\nSaved TA-rhodamine slope to %s\n', outfile);
-fprintf('Run glider_carbonate_pipeline.m next -- it loads this file to build TA_patch.\n');
+save(outfile, 'rho_ta_slope', 'rho_ta_intercept', 'DIC_background', 'r2', 'n_fit', ...
+     'slope_source', 'slope_table', 'fitdata');
+fprintf('Saved %s\n', outfile);
+
+% ---- comparison figure -----------------------------------------------------
+FS = 16;                                   % minimum font size
+srcs = slope_table.source; ns = numel(srcs);
+isAUV = ~strcmp(srcs, 'underway');
+% common axis limits for the AUV panels
+ra = []; ya = [];
+for s = find(isAUV)'
+    ra = [ra; fitdata.(srcs{s}).rho]; ya = [ya; fitdata.(srcs{s}).TA_implied]; %#ok<AGROW>
+end
+auvX = [min(0, min(ra)) max(ra)*1.05];
+auvY = prctile(ya, [0.5 99.5]) + [-5 5];
+
+figure('Position', [60 60 1700 950]);
+tl = tiledlayout(2, ns, 'TileSpacing', 'compact', 'Padding', 'compact');
+title(tl, sprintf(['TA:rhodamine slope from implied TA at constant DIC  ' ...
+      '(AUVs: 0-%d m, %d d after release; underway: whole record)'], AUV_ZMAX, AUV_WINDOW_D), 'FontSize', FS+2)
+for s = 1:ns
+    ax = nexttile; hold on
+    q = fitdata.(srcs{s});
+    scatter(q.rho, q.TA_implied, 56, q.t - T0, 'filled', 'MarkerFaceAlpha', 0.4, 'HandleVisibility', 'off')
+    xx = linspace(min(q.rho), max(q.rho), 50);
+    plot(xx, polyval(q.p, xx), 'k-', 'LineWidth', 2.5, 'DisplayName', sprintf('fit: %.2f', q.p(1)))
+    plot(xx, q.p(2) + BOTTLE_REF(1) * xx, 'r--', 'LineWidth', 2, ...
+         'DisplayName', sprintf('bottle slope: %.2f', BOTTLE_REF(1)))
+    title(sprintf('%s: %.2f [%.2f, %.2f], R^2 = %.2f', srcs{s}, slope_table.slope(s), ...
+          slope_table.ci_lo(s), slope_table.ci_hi(s), slope_table.r2(s)), 'FontSize', FS)
+    xlabel('Rhodamine [ppb]'); if s == 1, ylabel('Implied TA [\mumol kg^{-1}]'); end
+    if isAUV(s), xlim(auvX); ylim(auvY); end
+    legend('Location', 'northwest', 'FontSize', FS)
+    set(ax, 'FontSize', FS); grid on
+end
+cb = colorbar; cb.Label.String = 'Days since release start'; cb.FontSize = FS;
+ax = nexttile([1 ns]); hold on
+fill([0.5 ns+0.5 ns+0.5 0.5], BOTTLE_REF(1) + BOTTLE_REF(2)*[-1 -1 1 1], 'r', 'FaceAlpha', 0.15, ...
+     'EdgeColor', 'none', 'DisplayName', 'bottle slope \pm1 SE')
+yline(BOTTLE_REF(1), 'r--', 'LineWidth', 2, 'DisplayName', sprintf('bottle TA vs CTD rhodamine (%.2f)', BOTTLE_REF(1)))
+errorbar(1:ns, slope_table.slope, slope_table.slope - slope_table.ci_lo, ...
+         slope_table.ci_hi - slope_table.slope, 'ko', 'MarkerSize', 10, 'MarkerFaceColor', 'k', ...
+         'LineWidth', 2, 'DisplayName', 'implied-TA slope, 95% CI')
+yline(0, 'k:', 'HandleVisibility', 'off')
+set(ax, 'XTick', 1:ns, 'XTickLabel', srcs, 'FontSize', FS); xlim([0.5 ns + 0.5])
+ylabel('TA:rhodamine slope [\mumol kg^{-1} ppb^{-1}]'); grid on
+legend('Location', 'best', 'FontSize', FS)
+title('Slopes with 95% CI (hourly cluster bootstrap)', 'FontSize', FS)
+save_pipeline_fig(gcf, 'rho_ta_slope_comparison', 'all')
 
 %% ── Local functions ───────────────────────────────────────────────────
+function d = loadGlider(f)
+tmp = load(f, 'data'); dat = tmp.data;
+c = struct('t', [], 'z', [], 'S', [], 'T', [], 'O2', [], 'pH', [], 'rho', [], 'lat', [], 'lon', []);
+for i = 1:numel(dat.ph.time)
+    tt = double(dat.ph.time{i}(:));
+    if numel(tt) < 2 || isempty(dat.ph.pH_corrected{i}), continue, end
+    a = dat.ph.phase{i}(:) == 0;
+    n = sum(a); if n == 0, continue, end
+    t0 = dat.time(i, 1) / 86400 + datenum(1970, 1, 1);
+    c.t   = [c.t;   t0 + tt(a) / 86400];
+    c.z   = [c.z;   dat.ph.depth{i}(a)];
+    c.S   = [c.S;   dat.ph.s{i}(a)];
+    c.T   = [c.T;   dat.ph.t{i}(a)];
+    c.pH  = [c.pH;  dat.ph.pH_corrected{i}(a)];
+    c.rho = [c.rho; onGrid(dat.opt.time{i}, dat.opt.fl{i}, tt(a))];
+    c.O2  = [c.O2;  onGrid(dat.dox.time{i}, dat.dox.oxumolkg{i}, tt(a))];
+    c.lat = [c.lat; repmat(mean(dat.lat(i, :), 'omitmissing'), n, 1)];
+    c.lon = [c.lon; repmat(mean(dat.lon(i, :), 'omitmissing'), n, 1)];
+end
+d = c;
+end
+
+function v = onGrid(tsrc, vsrc, tq)
+% interpolate onto pH times; no shift (lags already applied), no extrapolation
+v = nan(numel(tq), 1);
+if numel(tsrc) < 2 || numel(vsrc) ~= numel(tsrc), return, end
+[tu, iu] = unique(double(tsrc(:))); vu = double(vsrc(iu)); ok = isfinite(tu) & isfinite(vu);
+if sum(ok) >= 2, v = interp1(tu(ok), vu(ok), double(tq(:)), 'linear', NaN); end
+end
+
 function col = get_co2sys_col(headers, candidates)
-% Same named-header lookup pattern used throughout this repo (see
-% bottle_calibration_check.m / glider_carbonate_pipeline.m).
 col = [];
 for c = 1:numel(candidates)
     idx = find(strcmpi(headers, candidates{c}), 1);
-    if isempty(idx)
-        idx = find(contains(lower(headers), lower(candidates{c})), 1);
-    end
-    if ~isempty(idx)
-        col = idx;
-        return
-    end
+    if isempty(idx), idx = find(contains(lower(headers), lower(candidates{c})), 1); end
+    if ~isempty(idx), col = idx; return, end
 end
-error(['Could not find any of {%s} in CO2SYSv3 headers. Check `headers` in the ' ...
-       'workspace and update get_co2sys_col().'], strjoin(candidates, ', '));
+error('Could not find any of {%s} in CO2SYSv3 headers.', strjoin(candidates, ', '));
 end

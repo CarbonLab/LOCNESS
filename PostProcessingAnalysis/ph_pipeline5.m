@@ -313,6 +313,7 @@ title(sprintf('\\DeltapH at \\sigma = %.4f', ref_sigma(1)))
 % Link axes
 linkaxes([ax1 ax3], 'xy');   % left column
 linkaxes([ax2 ax4], 'xy');   % right column
+save_pipeline_fig(gcf, 'ref_depth_vs_isopycnal', mission)
 
 %% ── Load calibration ────────────────────────────────────────────────────
 calfile = fullfile(GDRIVE_DATA, 'ph_cal_locness_corrected.csv');
@@ -708,6 +709,7 @@ legend('Location', 'best');  grid on
 linkaxes([ax1 ax2 ax3 ax4], 'x');
 linkaxes([ax1 ax3], 'y');
 set([ax1 ax2 ax3 ax4], 'FontSize', 16);
+save_pipeline_fig(gcf, 'pH_correction_4panel', mission)
 
 %% ── k0 diagnostic ────────────────────────────────────────────────────────
 % Show k0 computed from ESPER-referenced Vrse (ideal in-situ k0, computed
@@ -727,6 +729,7 @@ title(sprintf('k_0  |  ref: %s  |  space: %s  |  fit: %s, k=%d', ...
               ref_str, correction_space, fit_method, best_k))
 legend('Location', 'best');  grid on
 ylim([min([k0_from_esper; k0_filled])-1e-4 max([k0_from_esper; k0_filled])+1e-4]);
+save_pipeline_fig(gcf, 'k0_diagnostic', mission)
 
 %% ── Store results ────────────────────────────────────────────────────────
 data.ESPER.pH_meas_ref       = ph_meas_ref;
@@ -774,7 +777,7 @@ fprintf('Saved data.ph.pH_corrected (and related fields) back to %s\n', data_fil
 % extraction" above). s210 has fewer deep dives than s209, so expect fewer
 % points there.
 surf_min   = 3;   surf_max = 7;    % near-surface bin [m]
-sigma_deep = 26.1;                 % target isopycnal for the deep comparison [kg/m^3]
+sigma_deep = 26.3;                 % target isopycnal for the deep comparison [kg/m^3]
 
 clear surf_rhodamine
 surf_pH  = nan(n_prof, 1);
@@ -833,6 +836,7 @@ xlabel('\DeltapH (corr - ESPER)'); grid on
 title('Residual vs ESPER', 'FontSize', 18);
 
 linkaxes([ax1 ax2], 'y')
+save_pipeline_fig(gcf, sprintf('example_ascent_%d', i), mission)
 
 %% ── Full-dataset residual profile (mean +/- RMS envelope) ────────────────
 % Aggregate ΔpH = pH_corrected - pH_ESPER across every ascending profile,
@@ -875,11 +879,19 @@ fill([mean_resid(vb) - rms_resid(vb); flipud(mean_resid(vb) + rms_resid(vb))], .
      [0.7 0.7 0.9], 'FaceAlpha', 0.4, 'EdgeColor', 'none', 'DisplayName', '\pmRMS')
 plot(mean_resid(vb), centers(vb), 'b-o', 'LineWidth', 2, 'MarkerSize', 4, 'DisplayName', 'mean \DeltapH')
 xline(0, 'k:', 'HandleVisibility', 'off')
+% full-profile (all depths, all ascents) mean residual and RMS
+mean_all = mean(delta_all, 'omitmissing');
+rms_all  = sqrt(mean(delta_all.^2, 'omitmissing'));
+xline(mean_all, 'r--', 'LineWidth', 1.5, 'DisplayName', sprintf('full-profile mean = %+.4f', mean_all))
+text(0.03, 0.03, sprintf('full-profile mean \\DeltapH = %+.4f\nfull-profile RMS = %.4f', mean_all, rms_all), ...
+     'Units', 'normalized', 'VerticalAlignment', 'bottom', 'FontSize', 12, 'BackgroundColor', 'w')
+fprintf('Full-profile residual: mean = %+.4f, RMS = %.4f pH (n=%d)\n', mean_all, rms_all, numel(delta_all));
 axis ij
 xlabel('\DeltapH (corrected - ESPER)'); ylabel('Depth [m]'); grid on
 legend('Location', 'best')
 title(sprintf('mission %s: full-dataset residual profile (n=%d obs)', mission, numel(delta_all)), ...
       'FontSize', 16)
+save_pipeline_fig(gcf, 'residual_profile', mission)
 
 % %% ── Bottle comparison ────────────────────────────────────────────────────
 % load(fullfile(GDRIVE_DATA, 'bottles.mat'))

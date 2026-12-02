@@ -39,6 +39,7 @@ GDRIVE_ROOT = '/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.o
 %  if its output (data/rhodamine_ta_slope.mat) is missing.
 %% ════════════════════════════════════════════════════════════════════════
 fprintf('\n========== SECTION 1: derive_rhodamine_ta_slope.m ==========\n');
+SLOPE_SOURCE = 'underway';   % slope passed to glider_carbonate_pipeline: 'underway' | 'sp209' | 'sp210' | 'LRAUV'
 run derive_rhodamine_ta_slope.m
 close all
 

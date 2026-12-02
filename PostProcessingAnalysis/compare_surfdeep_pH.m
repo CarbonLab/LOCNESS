@@ -39,7 +39,7 @@ deep_max_dist_km = 8;   deep_max_dt = hours(6);   % glider-to-glider
 GDRIVE_DATA = '/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/My Drive/LOCNESS/data';
 
 lrauv_file  = ['/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/' ...
-               'Shared drives/NOPPmCDR/locness_data/lrauv/data_20260820/lrauv_corrected_20260820.csv'];
+               'Shared drives/NOPPmCDR/locness_data/lrauv/data_20261201/lrauv_corrected_20261201.csv'];
 bottle_file = fullfile(GDRIVE_DATA, '20260605_LOC02_Bottles_Combined_with_lisst(in).csv');
 uw_file     = fullfile(GDRIVE_DATA, 'underwayData.mat');
 
@@ -101,7 +101,7 @@ ph_cal   = readtable(calfile, opts);
 k2     = ph_cal{1, 4};
 Pcoefs = ph_cal{1, 6:11}';
 
-% NOTE: lrauv_corrected_20260820.csv renamed pres->p, temp->t, sal->s
+% NOTE: lrauv_corrected_20261201.csv renamed pres->p, temp->t, sal->s
 % (confirmed against read_lrauv_polaris.m's header note), and has no
 % Vrse_adjusted column at all -- Vrse_lagged (the lag/response-time-
 % corrected raw voltage) is used in its place per user confirmation, as
