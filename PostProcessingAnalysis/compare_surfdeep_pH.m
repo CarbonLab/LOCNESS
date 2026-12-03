@@ -39,7 +39,7 @@ deep_max_dist_km = 8;   deep_max_dt = hours(6);   % glider-to-glider
 GDRIVE_DATA = '/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/My Drive/LOCNESS/data';
 
 lrauv_file  = ['/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/' ...
-               'Shared drives/NOPPmCDR/locness_data/lrauv/data_20261201/lrauv_corrected_20261201.csv'];
+               'Shared drives/NOPPmCDR/locness_data/lrauv/data_20261202/lrauv_corrected_20261202.csv'];
 bottle_file = fullfile(GDRIVE_DATA, '20260605_LOC02_Bottles_Combined_with_lisst(in).csv');
 uw_file     = fullfile(GDRIVE_DATA, 'underwayData.mat');
 
@@ -101,7 +101,7 @@ ph_cal   = readtable(calfile, opts);
 k2     = ph_cal{1, 4};
 Pcoefs = ph_cal{1, 6:11}';
 
-% NOTE: lrauv_corrected_20261201.csv renamed pres->p, temp->t, sal->s
+% NOTE: lrauv_corrected_20261202.csv renamed pres->p, temp->t, sal->s
 % (confirmed against read_lrauv_polaris.m's header note), and has no
 % Vrse_adjusted column at all -- Vrse_lagged (the lag/response-time-
 % corrected raw voltage) is used in its place per user confirmation, as
@@ -110,11 +110,11 @@ k0_lrauv = -0.930783 ;
 [~, lrauv_raw.ph_adjusted] = phcalc(lrauv_raw.Vrse_lagged, lrauv_raw.p, lrauv_raw.t, lrauv_raw.s, k0_lrauv, k2, Pcoefs);
 
 
-% take out rhodamine > 1
+% exclude rhodamine >= 1 ppb for the surface comparison only; lrauv_raw stays
+% complete (overwriting it here cut 1,269 in-patch rows from saved files, 2 Dec 2026)
 d = lrauv_raw.rhodamine < 1 ;
-lrauv_raw = lrauv_raw(d,:);
 
-lrauv = lrauv_ascent_means(lrauv_raw, {'ph_adjusted'}, surf_min, surf_max, ...
+lrauv = lrauv_ascent_means(lrauv_raw(d,:), {'ph_adjusted'}, surf_min, surf_max, ...
                             lrauv_top_min_sep, lrauv_top_min_prom);
 lrauv_time = lrauv.time;
 lrauv_pH   = lrauv.ph_adjusted;
@@ -184,15 +184,15 @@ fprintf('Deep, matched s209-s210 dive pairs within %.1f km / %.1f hr: %d\n', ...
 
 %% ── Plot: surface comparison ─────────────────────────────────────────────
 figure('Position', [50 50 1063 500]); hold on
-plot(s209_surf_t,  s209_surf_pH,           'o', 'DisplayName', 'S209 (corrected)')
-plot(s210_surf_t,  s210_surf_pH,           'o', 'DisplayName', 'S210 (corrected)')
-plot(lrauv_surf_t, lrauv_surf_pH,          'o', 'DisplayName', 'LRAUV (surf, avg)')
+plot(s209_surf_t,  s209_surf_pH,           'o', 'DisplayName', 'S209 (corrected)','linewidth',1.5)
+plot(s210_surf_t,  s210_surf_pH,           'o', 'DisplayName', 'S210 (corrected)','linewidth',1.5)
+plot(lrauv_surf_t, lrauv_surf_pH,          'o', 'DisplayName', 'LRAUV (surf, avg)','linewidth',1.5)
 plot(UW.time,      UW.pHext_tot_ph_calc,      'g^', 'MarkerFaceColor', 'g', 'DisplayName', 'Underway Calc pH (in situ)')
 plot(b_surf.time,  b_surf.pHext_tot_ph_calc,  'k^', 'MarkerFaceColor', 'k', 'DisplayName', 'Bottle Calc pH (in situ)')
 ylabel('pH_{total}'); xlabel('Date'); grid on; legend('Location', 'best')
 title(sprintf('Surface (%d\x2013%d m, within %.1f km/%.1f hr of ship track)', ...
               surf_min, surf_max, surf_max_dist_km, hours(surf_max_dt)))
-
+set(gca, 'FontSize', 18)
 %% ── Plot: surface residuals vs nearest underway/bottle reference ─────────
 ref_time = [UW.time;            b_surf.time];
 ref_lat  = [UW.latitude;        b_surf.Latitude];

@@ -49,7 +49,7 @@ lrauv_top_min_prom = 1;
 GDRIVE_DATA = '/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/My Drive/LOCNESS/data';
 
 lrauv_file  = ['/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/' ...
-               'Shared drives/NOPPmCDR/locness_data/lrauv/data_20260820/lrauv_corrected_20261201.csv'];
+               'Shared drives/NOPPmCDR/locness_data/lrauv/data_20261202/lrauv_corrected_20261202.csv'];
 bottle_file = fullfile(GDRIVE_DATA, '20260605_LOC02_Bottles_Combined_with_lisst(in).csv');
 uw_file     = fullfile(GDRIVE_DATA, '20260816_underway_phcorr.csv');
 
@@ -69,7 +69,7 @@ ph209.time = datetime(ph209.time_unix, 'ConvertFrom', 'posixtime', 'TimeZone', '
 ph210.time = datetime(ph210.time_unix, 'ConvertFrom', 'posixtime', 'TimeZone', 'UTC');
 
 %% ── LRAUV: one mean per ascent, for both variables at once ───────────────
-% NOTE: lrauv_corrected_20261201.csv renamed 'sal' -> 's' (confirmed
+% NOTE: lrauv_corrected_20261202.csv renamed 'sal' -> 's' (confirmed
 % against read_lrauv_polaris.m's header note) -- updated here and at the
 % assets_sal.val reference below to match.
 lrauv_raw = read_lrauv_polaris(lrauv_file);

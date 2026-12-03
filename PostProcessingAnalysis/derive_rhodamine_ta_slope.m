@@ -27,7 +27,7 @@
 %       Amanda's calibration already applied; README 20 Aug 2026), ascent
 %       only, with opt.fl interpolated onto data.ph.time (no shift, no
 %       extrapolation). LRAUV uses rhodamine_adjusted and ph_adjusted from
-%       lrauv_corrpH_27Oct26.mat.
+%       lrauv_corrpH_2Dec26.mat.
 %   A5. Glider O2 for LIAR: data.dox.oxumolkg interpolated onto data.ph.time.
 %       LRAUV O2: oxumolkg_corr (corrected to sp209).
 %   A6. Nutrients from the bottle depth fit (glider_carbonate_pipeline.m);
@@ -50,11 +50,21 @@ SOURCES        = {'underway', 'sp209', 'sp210', 'LRAUV'};          % which to fi
 RHOD_OUTSIDE_PATCH = 1;      % ppb, underway outside-patch threshold (A3)
 AUV_OUTSIDE    = 0.3;        % ppb, AUV outside-patch threshold (A3)
 AUV_ZMAX       = 15;         % m (A3)
-AUV_WINDOW_D   = 5;          % days after release start (A1)
+AUV_WINDOW_D   = 2.75;       % days after release start (A1); later data are dominated by CO2 uptake and noise
+UW_WINDOW_D    = 2.75;       % days after release start for the underway fit (Inf = whole record, as before)
 T0             = datenum(2025, 8, 13, 13, 13, 0);   % release start, UTC
 BIAS_LIAR      = 4.3730;     % umol/kg, LIAR vs bottle TA (Table 2.4a)
 N_BOOT         = 500;
 BOTTLE_REF     = [5.14 0.25];   % bottle TA vs CTD rhodamine, rho > 0.5 ppb, 13-16 Aug (Oct 2026 reanalysis)
+% per-block results (local bracketing background) from rhodamine_ta_block_slopes.m (block_points_matlab.mat)
+UPPER_PANELS   = 'excess';      % 'excess': excess TA vs rho from the blocks, each block on its OWN local DIC
+                                % 'implied': old view, implied TA at one constant DIC per platform (no block lines)
+BLOCK_DIR      = '/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/My Drive/LOCNESS/TA_rhodamine_1Dec/profile_blocks';
+BLOCK_TMAX_D   = AUV_WINDOW_D;  % only blocks centred within this many days of release are drawn
+GOOD_RHOMAX    = 1;             % ppb, "good" AUV block: max rhodamine >= this ...
+GOOD_RHOMAX_UW = 3.7;             % ppb, same cutoff for underway (ship) blocks
+GOOD_TWO_SIDED = true;          % ... and background bracketed on both sides (ship always counts) ...
+GOOD_POSITIVE  = true;          % ... and slope > 0 (note: screening on the slope itself biases the mean high)
 
 SILICATE_A = 22.2876; PHOSPHATE_A = 1.5289; SILICATE_TAU = 169.08; PHOSPHATE_TAU = 83.57;
 nut = @(a, tau, z) a * (1 - exp(-z / tau));
@@ -76,7 +86,7 @@ for s = 1:numel(SOURCES)
             d = struct('lat', UW.latitude(:), 'lon', UW.longitude(:), 'z', zeros(numel(UW.rho_shifted), 1), ...
                        'S', UW.salinity(:), 'T', UW.temperature(:), 'O2', UW.oxygen_umol_kg(:), ...
                        'pH', UW.ph_corrected(:), 'rho', UW.rho_shifted(:), 't', UW.dn(:));
-            use = true(size(d.rho));                         % whole record, as before
+            use = d.t <= T0 + UW_WINDOW_D;                   % Inf -> whole record (pre-release kept for background)
             outside = d.rho <= RHOD_OUTSIDE_PATCH;
         case {'sp209', 'sp210'}
             mis = struct('sp209', '2507020902', 'sp210', '2508021001');
@@ -84,7 +94,7 @@ for s = 1:numel(SOURCES)
             use = d.t >= T0 & d.t <= T0 + AUV_WINDOW_D & d.z <= AUV_ZMAX;
             outside = d.rho < AUV_OUTSIDE;
         case 'LRAUV'
-            tmp = load(fullfile(GDRIVE_DATA, 'lrauv_corrpH_27Oct26.mat')); L = tmp.lrauv_raw;
+            tmp = load(fullfile(GDRIVE_DATA, 'lrauv_corrpH_2Dec26.mat')); L = tmp.lrauv_raw;
             d = struct('lat', L.lat, 'lon', L.lon, 'z', L.depth, 'S', L.s, 'T', L.t, 'O2', L.oxumolkg_corr, ...
                        'pH', L.ph_adjusted, 'rho', L.rhodamine_adjusted, 't', L.dn);
             use = d.t >= T0 & d.t <= T0 + AUV_WINDOW_D & d.z <= AUV_ZMAX;
@@ -146,49 +156,123 @@ fprintf('Saved %s\n', outfile);
 FS = 16;                                   % minimum font size
 srcs = slope_table.source; ns = numel(srcs);
 isAUV = ~strcmp(srcs, 'underway');
-% common axis limits for the AUV panels
-ra = []; ya = [];
-for s = find(isAUV)'
-    ra = [ra; fitdata.(srcs{s}).rho]; ya = [ya; fitdata.(srcs{s}).TA_implied]; %#ok<AGROW>
+C_PALE = [0.68 0.80 0.93]; C_DARK = [0.05 0.25 0.60];
+hv = @(tf) ternary(tf, 'on', 'off');
+
+% ---- block results: slopes (B) and points (BP) ---------------------------------
+f = fullfile(BLOCK_DIR, 'block_points_matlab.mat');
+if ~isfile(f), error('%s not found: run rhodamine_ta_block_slopes.m first.', f); end
+tmp = load(f, 'B', 'BP', 'settings'); BLK = tmp.B; BPall = tmp.BP;
+fprintf('Block results from %s (N_BR = %d, X = %s, TA = %s)\n', f, tmp.settings.N_BR, tmp.settings.X_COORD, tmp.settings.TA_METHOD);
+BLK.source = strrep(BLK.platform, 'ship', 'underway');
+BLK.two = strcmp(BLK.source, 'underway') | (BLK.n_before_or_nbg > 0 & BLK.n_after > 0);
+BLK = BLK(isfinite(BLK.slope) & BLK.t_mid_d <= BLOCK_TMAX_D, :);
+rhoCut = GOOD_RHOMAX * ones(height(BLK), 1); rhoCut(strcmp(BLK.source, 'underway')) = GOOD_RHOMAX_UW;
+BLK.good = BLK.rho_max >= rhoCut & (BLK.two | ~GOOD_TWO_SIDED) & (BLK.slope > 0 | ~GOOD_POSITIVE);
+disp(groupsummary(BLK(BLK.good, :), 'source', {'mean', 'std'}, 'slope'))
+XP = table();   % points of the kept blocks
+for i = 1:numel(BPall)
+    src = strrep(BPall(i).platform, 'ship', 'underway');
+    if ~any(strcmp(BLK.source, src) & BLK.block == BPall(i).block), continue, end
+    q = BPall(i).pts; n = height(q);
+    XP = [XP; table(repmat({src}, n, 1), repmat(BPall(i).block, n, 1), q.rho, q.TA_excess, q.t, ...
+          'VariableNames', {'source', 'block', 'rho', 'TA_excess', 't'})]; %#ok<AGROW>
 end
-auvX = [min(0, min(ra)) max(ra)*1.05];
-auvY = prctile(ya, [0.5 99.5]) + [-5 5];
+
+% ---- shared AUV axis limits (y spans the full LRAUV range) -----------------------
+if strcmp(UPPER_PANELS, 'excess')
+    ra = XP.rho(~strcmp(XP.source, 'underway')); yref = XP.TA_excess(strcmp(XP.source, 'LRAUV'));
+else
+    ra = []; for s = find(isAUV)', ra = [ra; fitdata.(srcs{s}).rho]; end %#ok<AGROW>
+    yref = fitdata.LRAUV.TA_implied;
+end
+auvX = [min(0, min(ra)) max(ra) * 1.05];
+auvY = [min(yref) max(yref)] + [-0.03 0.03] * (max(yref) - min(yref));
 
 figure('Position', [60 60 1700 950]);
 tl = tiledlayout(2, ns, 'TileSpacing', 'compact', 'Padding', 'compact');
-title(tl, sprintf(['TA:rhodamine slope from implied TA at constant DIC  ' ...
-      '(AUVs: 0-%d m, %d d after release; underway: whole record)'], AUV_ZMAX, AUV_WINDOW_D), 'FontSize', FS+2)
+if strcmp(UPPER_PANELS, 'excess')
+    title(tl, sprintf(['Top: excess TA vs rhodamine, each block on its own local background DIC (blocks \\leq %.3g d; ' ...
+          'dark = max rho \\geq %g ppb (underway %g), two-sided, slope > 0)'], BLOCK_TMAX_D, GOOD_RHOMAX, GOOD_RHOMAX_UW), 'FontSize', FS + 2)
+else
+    title(tl, sprintf(['TA:rhodamine slope from implied TA at constant DIC  ' ...
+          '(AUVs: 0-%d m, %.3g d after release; underway: %.3g d)'], AUV_ZMAX, AUV_WINDOW_D, UW_WINDOW_D), 'FontSize', FS + 2)
+end
 for s = 1:ns
     ax = nexttile; hold on
-    q = fitdata.(srcs{s});
-    scatter(q.rho, q.TA_implied, 56, q.t - T0, 'filled', 'MarkerFaceAlpha', 0.4, 'HandleVisibility', 'off')
-    xx = linspace(min(q.rho), max(q.rho), 50);
-    plot(xx, polyval(q.p, xx), 'k-', 'LineWidth', 2.5, 'DisplayName', sprintf('fit: %.2f', q.p(1)))
-    plot(xx, q.p(2) + BOTTLE_REF(1) * xx, 'r--', 'LineWidth', 2, ...
-         'DisplayName', sprintf('bottle slope: %.2f', BOTTLE_REF(1)))
-    title(sprintf('%s: %.2f [%.2f, %.2f], R^2 = %.2f', srcs{s}, slope_table.slope(s), ...
-          slope_table.ci_lo(s), slope_table.ci_hi(s), slope_table.r2(s)), 'FontSize', FS)
-    xlabel('Rhodamine [ppb]'); if s == 1, ylabel('Implied TA [\mumol kg^{-1}]'); end
+    g = BLK(strcmp(BLK.source, srcs{s}), :);
+    switch UPPER_PANELS
+        case 'excess'
+            q = XP(strcmp(XP.source, srcs{s}), :);
+            scatter(q.rho, q.TA_excess, 40, q.t - T0, 'filled', 'MarkerFaceAlpha', 0.35, 'HandleVisibility', 'off')
+            for j = find(~g.good)'     % each block: its own intercept and slope, over its own rho range
+                plot([0 g.rho_max(j)], g.intercept(j) + g.slope(j) * [0 g.rho_max(j)], '-', 'Color', C_PALE, 'LineWidth', 1.8, ...
+                     'HandleVisibility', hv(j == find(~g.good, 1)), 'DisplayName', sprintf('blocks (n = %d)', sum(~g.good)))
+            end
+            for j = find(g.good)'
+                plot([0 g.rho_max(j)], g.intercept(j) + g.slope(j) * [0 g.rho_max(j)], '-', 'Color', C_DARK, 'LineWidth', 2.8, ...
+                     'HandleVisibility', hv(j == find(g.good, 1)), 'DisplayName', sprintf('good blocks (n = %d)', sum(g.good)))
+            end
+            xx = linspace(0, max([q.rho; 1]), 50);
+            if any(g.good)
+                plot(xx, mean(g.slope(g.good)) * xx, '--', 'Color', C_DARK, 'LineWidth', 3, ...
+                     'DisplayName', sprintf('mean of good: %.2f', mean(g.slope(g.good))))
+            end
+            plot(xx, BOTTLE_REF(1) * xx, 'r--', 'LineWidth', 2, 'DisplayName', sprintf('bottle slope: %.2f', BOTTLE_REF(1)))
+            yline(0, 'k:', 'HandleVisibility', 'off')
+            if any(g.good), mtxt = sprintf('good-block mean %.2f (n = %d)', mean(g.slope(g.good)), sum(g.good));
+            else, mtxt = 'no good blocks'; end
+            title(sprintf('%s: %s', srcs{s}, mtxt), 'FontSize', FS)
+            if s == 1, ylabel('Excess TA [\mumol kg^{-1}]'); end
+            clim([0 BLOCK_TMAX_D])
+        case 'implied'
+            q = fitdata.(srcs{s});
+            scatter(q.rho, q.TA_implied, 56, q.t - T0, 'filled', 'MarkerFaceAlpha', 0.4, 'HandleVisibility', 'off')
+            xx = linspace(min(q.rho), max(q.rho), 50);
+            plot(xx, polyval(q.p, xx), 'k-', 'LineWidth', 2.5, 'DisplayName', sprintf('fit: %.2f', q.p(1)))
+            plot(xx, q.p(2) + BOTTLE_REF(1) * xx, 'r--', 'LineWidth', 2, 'DisplayName', sprintf('bottle slope: %.2f', BOTTLE_REF(1)))
+            title(sprintf('%s: %.2f [%.2f, %.2f], R^2 = %.2f', srcs{s}, slope_table.slope(s), ...
+                  slope_table.ci_lo(s), slope_table.ci_hi(s), slope_table.r2(s)), 'FontSize', FS)
+            if s == 1, ylabel('Implied TA [\mumol kg^{-1}]'); end
+    end
+    xlabel('Rhodamine [ppb]')
     if isAUV(s), xlim(auvX); ylim(auvY); end
-    legend('Location', 'northwest', 'FontSize', FS)
+    legend('Location', 'northwest', 'FontSize', FS - 2)
     set(ax, 'FontSize', FS); grid on
 end
 cb = colorbar; cb.Label.String = 'Days since release start'; cb.FontSize = FS;
+
+% ---- bottom: single-DIC slope per platform + block slopes ------------------------
 ax = nexttile([1 ns]); hold on
 fill([0.5 ns+0.5 ns+0.5 0.5], BOTTLE_REF(1) + BOTTLE_REF(2)*[-1 -1 1 1], 'r', 'FaceAlpha', 0.15, ...
      'EdgeColor', 'none', 'DisplayName', 'bottle slope \pm1 SE')
 yline(BOTTLE_REF(1), 'r--', 'LineWidth', 2, 'DisplayName', sprintf('bottle TA vs CTD rhodamine (%.2f)', BOTTLE_REF(1)))
 errorbar(1:ns, slope_table.slope, slope_table.slope - slope_table.ci_lo, ...
          slope_table.ci_hi - slope_table.slope, 'ko', 'MarkerSize', 10, 'MarkerFaceColor', 'k', ...
-         'LineWidth', 2, 'DisplayName', 'implied-TA slope, 95% CI')
+         'LineWidth', 2, 'DisplayName', 'single-DIC slope, 95% CI')
+for s = 1:ns
+    g = BLK(strcmp(BLK.source, srcs{s}), :); xo = s + 0.25;
+    scatter(xo * ones(sum(~g.good), 1), g.slope(~g.good), 60, C_PALE, 'filled', 'HandleVisibility', hv(s == 1), ...
+            'DisplayName', sprintf('block slopes \\leq %.3g d', BLOCK_TMAX_D))
+    scatter(xo * ones(sum(g.good), 1), g.slope(g.good), 80, C_DARK, 'filled', 'HandleVisibility', hv(s == 1), ...
+            'DisplayName', sprintf('good blocks (max rho \\geq %g ppb; underway %g)', GOOD_RHOMAX, GOOD_RHOMAX_UW))
+    if any(g.good)
+        plot(xo + [-0.15 0.15], mean(g.slope(g.good)) * [1 1], '--', 'Color', C_DARK, 'LineWidth', 3, ...
+             'HandleVisibility', hv(s == 1), 'DisplayName', 'mean of good blocks')
+    end
+end
 yline(0, 'k:', 'HandleVisibility', 'off')
 set(ax, 'XTick', 1:ns, 'XTickLabel', srcs, 'FontSize', FS); xlim([0.5 ns + 0.5])
 ylabel('TA:rhodamine slope [\mumol kg^{-1} ppb^{-1}]'); grid on
-legend('Location', 'best', 'FontSize', FS)
-title('Slopes with 95% CI (hourly cluster bootstrap)', 'FontSize', FS)
+legend('Location', 'best', 'FontSize', FS - 2)
+title(sprintf('Single-DIC slopes (AUVs %.3g d, underway %.3g d) and block slopes', AUV_WINDOW_D, UW_WINDOW_D), 'FontSize', FS)
 save_pipeline_fig(gcf, 'rho_ta_slope_comparison', 'all')
 
 %% ── Local functions ───────────────────────────────────────────────────
+function out = ternary(tf, a, b)
+if tf, out = a; else, out = b; end
+end
+
 function d = loadGlider(f)
 tmp = load(f, 'data'); dat = tmp.data;
 c = struct('t', [], 'z', [], 'S', [], 'T', [], 'O2', [], 'pH', [], 'rho', [], 'lat', [], 'lon', []);

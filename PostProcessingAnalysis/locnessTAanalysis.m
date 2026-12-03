@@ -10,13 +10,12 @@
 %       interpolated onto data.ph.time with no extra lag, data.carb.TA (LIAR background, ascent only).
 %       data.ph.rhodamine is NOT used: it was built with an extra 12 s shift (glider_carbonate_pipeline.m, now fixed).
 %   25706901_LocNESS.mat (sp069)  -> rhodamine only (no pH, so no DIC)
-%   lrauv_corrpH_27Oct26.mat      -> lrauv_raw: ph_adjusted, rhodamine_adjusted, oxumolkg_corr
+%   lrauv_corrpH_2Dec26.mat      -> lrauv_raw: ph_adjusted, rhodamine_adjusted, oxumolkg_corr
 %   rhodamine_ta_slope.mat        -> rho_ta_slope (derive_rhodamine_ta_slope.m, underway fit)
 % Requires CO2SYSv3 and LIARv2 on the path (LIAR only for the LRAUV background TA).
-% A Python port of this script was run on 1 Dec 2026; outputs in TA_rhodamine_1Dec/.
 
 D   = '/Users/straylor/Library/CloudStorage/GoogleDrive-straylor@mbari.org/My Drive/LOCNESS/data';
-OUT = fullfile(fileparts(D), 'TA_rhodamine_1Dec'); if ~exist(OUT,'dir'), mkdir(OUT); end
+OUT = fullfile(fileparts(D), 'TA_rhodamine_2Dec'); if ~exist(OUT,'dir'), mkdir(OUT); end
 
 T0        = datenum(2025,8,13,13,13,0);   % release start (UTC)
 ZMAX_FIT  = 15;                           % m, depth range for DIC-rhodamine fits
@@ -46,12 +45,12 @@ for g = 1:2
     P.(gl{g,1}) = struct('t',t,'z',z,'T',T,'S',Sa,'pH',pH,'rho',rho,'TAbg',TAbg);
 end
 
-tmp = load(fullfile(D,'lrauv_corrpH_27Oct26.mat')); L = tmp.lrauv_raw;
+tmp = load(fullfile(D,'lrauv_corrpH_2Dec26.mat')); L = tmp.lrauv_raw;
 TAl = LIAR([L.lon L.lat L.depth], [L.s L.oxumolkg_corr L.t], [1 6 7]) + LIAR_BIAS;
 P.LRAUV = struct('t',L.dn,'z',L.depth,'T',L.t,'S',L.s,'pH',L.ph_adjusted, ...
                  'rho',L.rhodamine_adjusted,'TAbg',TAl);
 
-%% ---- added TA, DIC, pCO2 -------------------------------------------------------------
+ %% ---- added TA, DIC, pCO2 -------------------------------------------------------------
 names = fieldnames(P); slopes = [];
 for k = 1:numel(names)
     p = P.(names{k});
@@ -88,6 +87,8 @@ for k = 1:3
     subplot(1,3,k); scatter(p.rho(f), p.DIC(f), 56, p.t(f)-T0, 'filled'); grid on
     title(pl{k}); xlabel('Rhodamine [ppb]'); if k==1, ylabel('DIC [\mumol kg^{-1}], 0-15 m'); end
     caxis([0.5 5])
+    ylim([1930 2050])
+    xlim([0 11.5])
 end
 cb = colorbar; ylabel(cb,'Days since release start')
 
